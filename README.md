@@ -93,6 +93,23 @@ A aplicação oferece operações de criação, leitura, atualização e exclus�
 
 **Como funciona a exclusão:** quando o produto possui itens de pedidos vinculados, ele é marcado como inativo por meio do campo `product_ativo`. O registro permanece no PostgreSQL, mas deixa de aparecer na listagem ativa da aplicação, preservando o histórico das transações e a integridade referencial. Quando não há itens vinculados, a aplicação permite a exclusão física do registro.
 
+
+
+### Autenticação e controle de acesso
+
+A aplicação possui uma tela de login e dois perfis de acesso:
+
+| Perfil | Permissões |
+|---|---|
+| **Administrador** | Acesso às páginas do sistema e às operações de gerenciamento de produtos, conforme as permissões implementadas na interface. |
+| **Visitante** | Acesso às funcionalidades de consulta, sem as operações administrativas de gerenciamento. |
+
+A autenticação é implementada em `app/auth.py`. As credenciais são lidas pelo Streamlit Secrets nas seções `[auth.admin]` e `[auth.visitante]`. As senhas não são armazenadas em texto puro: o sistema compara hashes no formato PBKDF2-SHA256. A sessão autenticada mantém o nome de usuário e o perfil, exibidos na barra lateral.
+
+O botão **Sair da conta** limpa os dados da sessão com `st.session_state.clear()` e reinicia a execução com `st.rerun()`. Essa implementação evita a navegação por caminho de página que provocava `StreamlitPageNotFoundError` no Streamlit Cloud. Quando não há sessão válida, a tela de login é apresentada na página acessada.
+
+**Configuração:** além da seção `[postgresql]`, o arquivo `.streamlit/secrets.toml` deve conter as seções `[auth.admin]` e `[auth.visitante]`, cada uma com `usuario` e `senha_hash`. Consulte a etapa 7 para gerar os hashes. Nunca publique credenciais ou o arquivo de secrets no GitHub.
+
 ## Arquitetura e tecnologias
 
 O projeto utiliza uma organização em camadas para separar a interface, as consultas, o acesso aos dados e as regras da aplicação.
@@ -257,6 +274,7 @@ gestao-e-analise-ecommerce/
 │   ├── services/            # Serviços e regras da aplicação
 │   ├── utils/               # Funções auxiliares
 │   ├── Home.py              # Página inicial e painel principal
+│   ├── auth.py               # Autenticação, perfis e encerramento de sessão
 │   ├── database.py          # Conexão com PostgreSQL
 │   └── data_loader.py       # Leitura das tabelas para o Streamlit
 ├── assets/                  # Logotipos e identidade visual
@@ -288,7 +306,7 @@ Siga as etapas abaixo para configurar o ambiente local.
 ### 2. Clonar o repositório
 
 ```bash
-git clone https://github.com/anabiasena/gestao-e-analise-ecommerce.git
+git clone https://github.com/CDN-Girls/gestao-e-analise-ecommerce.git
 cd gestao-e-analise-ecommerce
 ```
 
@@ -439,6 +457,7 @@ http://localhost:8501
 - [Análise dos relacionamentos](docs/analise_relacionamentos.md)
 - [Modelo ER, modelo relacional e normalização](docs/modelo_er_relacional_normalizacao.md)
 - [Validação do banco — Etapa 3](docs/validacao_banco_etapa3.md)
+- [Diário de bordo do desenvolvimento](docs/diario_de_bordo.md)
 - [Passo a passo PostgreSQL + DBeaver](docs/passo_a_passo_banco_postgresql_dbeaver.md)
 - [Orientações para obter os dados](data/README.md)
 - [Notebook de preparação](notebooks/02_preparacao_dados.ipynb)
