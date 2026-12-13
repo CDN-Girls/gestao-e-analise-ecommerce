@@ -796,10 +796,14 @@ else:
             st.markdown("**Editar informações do produto**")
 
             categorias_edicao = sorted(
-                categorias_disponiveis.copy()
+                set(categorias_disponiveis + ["Sem categoria"])
             )
 
-            categoria_atual = produto["product_category_name"]
+            categoria_atual = (
+                produto["product_category_name"]
+                if pd.notna(produto["product_category_name"])
+                else "Sem categoria"
+            )
 
             with st.form("form_editar_produto"):
 
