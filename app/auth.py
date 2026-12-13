@@ -1,4 +1,4 @@
-"""Autenticação local e perfis para a aplicação Olist."""
+""""Autenticação local e perfis para a aplicação Olist."""
 import base64
 import hashlib
 from pathlib import Path
@@ -47,9 +47,9 @@ def usuario_admin():
 
 
 def _sair():
-    # Remove também widgets de edição, evitando estados residuais entre perfis.
+    # Remove a autenticação e os estados dos widgets.
     st.session_state.clear()
-    st.switch_page("app/Home.py")
+    st.switch_page("Home.py")
 
 
 def _logo_html():
@@ -94,7 +94,7 @@ def exigir_login(pagina_inicial=False):
         return
 
     if not pagina_inicial:
-        st.switch_page("app/Home.py")
+        st.switch_page("Home.py")
         st.stop()
 
     # Tema utilizado por Bia nas demais páginas: azul-marinho, azul e fundo claro.
