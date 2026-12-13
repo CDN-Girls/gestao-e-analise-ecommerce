@@ -176,7 +176,7 @@ aplicar_estilo_metricas()
 with st.sidebar:
     st.caption("Projeto acadêmico | UFPB")
 st.markdown(
-    '<div class="topbar">ADMIN PANEL | GESTÃO E ANÁLISE</div>',
+    '<div class="topbar">ADMIN PAINEL | GESTÃO E ANÁLISE</div>',
     unsafe_allow_html=True
 )
 
