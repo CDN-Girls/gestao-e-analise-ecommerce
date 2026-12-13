@@ -190,7 +190,7 @@ st.markdown(
 # CARREGAMENTO DOS DADOS
 # =========================================================
 
-@st.cache_data(show_spinner="Carregando produtos...")
+@st.cache_data(ttl=600, show_spinner="Carregando produtos...")
 def obter_dados(versao_cache="status_produto_v2"):
     return carregar_dados()
 
