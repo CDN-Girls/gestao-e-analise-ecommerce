@@ -26,9 +26,8 @@ from auth import exigir_login, usuario_admin
 exigir_login(pagina_inicial=False)
 # OLIST_AUTH_END
 
-from data_loader import carregar_dados
 from visual import aplicar_estilo_metricas
-from database import executar
+from database import executar, consultar_df
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 LOGO_PATH = BASE_DIR.parent / "assets" / "olist_logo_branco_2024 1.png"
@@ -181,18 +180,133 @@ aplicar_estilo_metricas()
 with st.sidebar:
     st.caption("Projeto acadêmico | UFPB")
 st.markdown(
-    '<div class="topbar">ADMIN PANEL | GESTÃO E ANÁLISE</div>',
+    '<div class="topbar">ADMIN PAINEL | GESTÃO E ANÁLISE</div>',
     unsafe_allow_html=True
 )
 
 
 # =========================================================
-# CARREGAMENTO DOS DADOS
+# CONSULTAS OTIMIZADAS AO POSTGRESQL
 # =========================================================
 
-@st.cache_data(show_spinner="Carregando produtos...")
-def obter_dados(versao_cache="status_produto_v2"):
-    return carregar_dados()
+# A página consulta apenas os dados necessários para os indicadores,
+# filtros, página atual e detalhes do produto selecionado.
+@st.cache_data(ttl=600, show_spinner=False)
+def carregar_indicadores():
+    return consultar_df("""
+        SELECT
+            COUNT(*) AS total_produtos,
+            COUNT(DISTINCT COALESCE(product_category_name, 'Sem categoria')) AS total_categorias,
+            AVG(product_weight_g) AS peso_medio,
+            AVG(product_photos_qty) AS media_fotos
+        FROM olist.produtos
+        WHERE product_ativo = TRUE
+    """).iloc[0]
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def carregar_categorias():
+    df = consultar_df("""
+        SELECT DISTINCT COALESCE(product_category_name, 'Sem categoria') AS categoria
+        FROM olist.produtos
+        WHERE product_ativo = TRUE
+        ORDER BY categoria
+    """)
+    return df["categoria"].tolist()
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def carregar_limites_peso():
+    return consultar_df("""
+        SELECT MIN(product_weight_g) AS minimo,
+               MAX(product_weight_g) AS maximo
+        FROM olist.produtos
+        WHERE product_ativo = TRUE
+    """).iloc[0]
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def contar_produtos_filtro(termo_id, categoria, peso_min, peso_max):
+    condicoes = ["product_ativo = TRUE"]
+    parametros = []
+    if termo_id:
+        condicoes.append("product_id ILIKE %s")
+        parametros.append(f"%{termo_id}%")
+    if categoria != "Todas":
+        condicoes.append("COALESCE(product_category_name, 'Sem categoria') = %s")
+        parametros.append(categoria)
+    if peso_min is not None and peso_max is not None:
+        condicoes.append("product_weight_g BETWEEN %s AND %s")
+        parametros.extend([peso_min, peso_max])
+    consulta = f"SELECT COUNT(*) AS total FROM olist.produtos WHERE {' AND '.join(condicoes)}"
+    return int(consultar_df(consulta, tuple(parametros)).iloc[0]["total"])
+
+
+@st.cache_data(ttl=600, show_spinner="Consultando produtos...")
+def buscar_produtos_pagina(termo_id, categoria, peso_min, peso_max, limite, deslocamento):
+    condicoes = ["p.product_ativo = TRUE"]
+    parametros = []
+    if termo_id:
+        condicoes.append("p.product_id ILIKE %s")
+        parametros.append(f"%{termo_id}%")
+    if categoria != "Todas":
+        condicoes.append("COALESCE(p.product_category_name, 'Sem categoria') = %s")
+        parametros.append(categoria)
+    if peso_min is not None and peso_max is not None:
+        condicoes.append("p.product_weight_g BETWEEN %s AND %s")
+        parametros.extend([peso_min, peso_max])
+    consulta = f"""
+        SELECT
+            p.product_id,
+            p.product_category_name,
+            p.product_weight_g,
+            p.product_length_cm,
+            p.product_height_cm,
+            p.product_width_cm,
+            p.product_photos_qty
+        FROM olist.produtos AS p
+        WHERE {' AND '.join(condicoes)}
+        ORDER BY p.product_id
+        LIMIT %s OFFSET %s
+    """
+    parametros.extend([limite, deslocamento])
+    df = consultar_df(consulta, tuple(parametros))
+    df["product_category_name"] = df["product_category_name"].fillna("Sem categoria")
+    df["categoria_exibicao"] = (
+        df["product_category_name"].astype(str)
+        .str.replace("_", " ").str.capitalize()
+    )
+    return df
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def obter_produto(produto_id):
+    resultado = consultar_df("""
+        SELECT product_id, product_category_name, product_name_lenght,
+               product_description_lenght, product_photos_qty,
+               product_weight_g, product_length_cm, product_height_cm,
+               product_width_cm, product_ativo
+        FROM olist.produtos
+        WHERE product_id = %s AND product_ativo = TRUE
+    """, (produto_id,))
+    if resultado.empty:
+        return None
+    return resultado.iloc[0]
+
+
+def formatar_numero(valor, casas=0):
+    if pd.isna(valor):
+        return "—"
+    return (
+        f"{valor:,.{casas}f}"
+        .replace(",", "X").replace(".", ",").replace("X", ".")
+    )
+
+
+def formatar_categoria(categoria):
+    if pd.isna(categoria) or categoria == "":
+        return "Sem categoria"
+    return str(categoria).replace("_", " ").capitalize()
 
 
 st.title("Gestão de Produtos")
@@ -214,165 +328,24 @@ st.markdown(
 )
 
 try:
-    dados = obter_dados()
-    produtos_originais = dados["produtos"].copy()
-    produtos_originais = produtos_originais[produtos_originais["product_ativo"] == True].copy()
-    traducao = dados["traducao_categorias"].copy()
-
-except FileNotFoundError as erro:
-    st.error(
-        "Não foi possível localizar os arquivos CSV. "
-        "Confira a pasta data/raw/."
-    )
-    st.code(str(erro))
-    st.stop()
-
+    indicadores = carregar_indicadores()
+    categorias_disponiveis = carregar_categorias()
+    limites_peso = carregar_limites_peso()
 except Exception as erro:
-    st.error("Erro ao carregar os dados.")
+    st.error("Erro ao consultar os produtos no PostgreSQL.")
     st.exception(erro)
     st.stop()
 
-
-# =========================================================
-# PREPARAÇÃO DOS DADOS
-# =========================================================
-
-colunas_numericas = [
-    "product_name_lenght",
-    "product_description_lenght",
-    "product_photos_qty",
-    "product_weight_g",
-    "product_length_cm",
-    "product_height_cm",
-    "product_width_cm"
-]
-
-for coluna in colunas_numericas:
-    if coluna in produtos_originais.columns:
-        produtos_originais[coluna] = pd.to_numeric(
-            produtos_originais[coluna],
-            errors="coerce"
-        )
-
-produtos_originais["product_category_name"] = (
-    produtos_originais["product_category_name"].fillna("Sem categoria")
-)
-
-produtos_originais["categoria_exibicao"] = (
-    produtos_originais["product_category_name"]
-    .astype(str)
-    .str.replace("_", " ")
-    .str.capitalize()
-)
-
-# Acrescenta a tradução em inglês como informação complementar.
-if {
-    "product_category_name",
-    "product_category_name_english"
-}.issubset(traducao.columns):
-
-    mapa_traducao = dict(
-        zip(
-            traducao["product_category_name"],
-            traducao["product_category_name_english"]
-        )
-    )
-
-    produtos_originais["categoria_ingles"] = (
-        produtos_originais["product_category_name"]
-        .map(mapa_traducao)
-        .fillna("Não traduzida")
-    )
-
-
-# =========================================================
-# SESSION STATE
-# =========================================================
-
-if "produtos_cadastrados" not in st.session_state:
-    st.session_state.produtos_cadastrados = (
-        produtos_originais.copy()
-    )
-
 if "produto_selecionado" not in st.session_state:
     st.session_state.produto_selecionado = None
-
 if "produto_edicao" not in st.session_state:
     st.session_state.produto_edicao = None
 
-
-produtos = st.session_state.produtos_cadastrados.copy()
-
-
-# =========================================================
-# FUNÇÕES AUXILIARES
-# =========================================================
-
-def formatar_numero(valor, casas=0):
-    if pd.isna(valor):
-        return "—"
-
-    return (
-        f"{valor:,.{casas}f}"
-        .replace(",", "X")
-        .replace(".", ",")
-        .replace("X", ".")
-    )
-
-
-def obter_produto(produto_id):
-    resultado = produtos[
-        produtos["product_id"].astype(str) == str(produto_id)
-    ]
-
-    if resultado.empty:
-        return None
-
-    return resultado.iloc[0]
-
-
-def formatar_categoria(categoria):
-    if pd.isna(categoria) or categoria == "":
-        return "Sem categoria"
-
-    return str(categoria).replace("_", " ").capitalize()
-
-
-# =========================================================
-# INDICADORES
-# =========================================================
-
-total_produtos = len(produtos)
-
-total_categorias = produtos[
-    "product_category_name"
-].nunique()
-
-peso_medio = produtos["product_weight_g"].mean()
-
-media_fotos = produtos["product_photos_qty"].mean()
-
 col1, col2, col3, col4 = st.columns(4)
-
-col1.metric(
-    "Total de produtos",
-    formatar_numero(total_produtos)
-)
-
-col2.metric(
-    "Categorias cadastradas",
-    formatar_numero(total_categorias)
-)
-
-col3.metric(
-    "Peso médio",
-    f"{formatar_numero(peso_medio, 1)} g"
-)
-
-col4.metric(
-    "Média de fotos",
-    formatar_numero(media_fotos, 1)
-)
+col1.metric("Total de produtos", formatar_numero(indicadores["total_produtos"]))
+col2.metric("Categorias cadastradas", formatar_numero(indicadores["total_categorias"]))
+col3.metric("Peso médio", f"{formatar_numero(indicadores['peso_medio'], 1)} g")
+col4.metric("Média de fotos", formatar_numero(indicadores["media_fotos"], 1))
 
 
 # =========================================================
@@ -388,10 +361,7 @@ with st.expander("＋ Cadastrar novo produto"):
     with st.form("form_novo_produto"):
 
         categorias_existentes = sorted(
-            produtos["product_category_name"]
-            .dropna()
-            .unique()
-            .tolist()
+            categorias_disponiveis.copy()
         )
 
         categorias_existentes = [
@@ -512,7 +482,7 @@ with st.expander("＋ Cadastrar novo produto"):
 
 
 # =========================================================
-# FILTROS
+# FILTROS E PAGINAÇÃO NO POSTGRESQL
 # =========================================================
 
 st.divider()
@@ -530,50 +500,17 @@ with f1:
             label_visibility="collapsed",
         )
         buscar_produto = st.form_submit_button("Buscar ID")
-
     if buscar_produto:
         st.session_state["termo_id_produto_aplicado"] = termo_id_produto.strip()
 
-    termo_aplicado_produto = st.session_state.get("termo_id_produto_aplicado", "")
-    produto_selecionado_filtro = "Todos"
-
-    if len(termo_aplicado_produto) >= 3:
-        ids_encontrados = produtos["product_id"].dropna().astype(str)
-        opcoes_produto = (
-            ids_encontrados[
-                ids_encontrados.str.contains(
-                    termo_aplicado_produto,
-                    case=False,
-                    regex=False,
-                )
-            ]
-            .drop_duplicates()
-            .head(50)
-            .tolist()
-        )
-
-        if opcoes_produto:
-            produto_selecionado_filtro = st.selectbox(
-                "Selecione o produto encontrado",
-                options=["Todos"] + opcoes_produto,
-                key="selecao_produto_filtro",
-            )
-        else:
-            st.caption("Nenhum produto encontrado com esse trecho do ID.")
-    elif termo_aplicado_produto:
-        st.caption("Digite pelo menos 3 caracteres para pesquisar.")
+termo_aplicado_produto = st.session_state.get("termo_id_produto_aplicado", "")
+if len(termo_aplicado_produto) < 3:
+    termo_aplicado_produto = ""
 
 with f2:
-    categorias = sorted(
-        produtos["product_category_name"]
-        .dropna()
-        .unique()
-        .tolist()
-    )
-
     categoria_filtro = st.selectbox(
         "Categoria",
-        ["Todas"] + categorias
+        ["Todas"] + categorias_disponiveis
     )
 
 with f3:
@@ -583,11 +520,8 @@ with f3:
         index=1
     )
 
-
-# Filtro de peso
-peso_minimo = produtos["product_weight_g"].min()
-peso_maximo = produtos["product_weight_g"].max()
-
+peso_minimo = limites_peso["minimo"]
+peso_maximo = limites_peso["maximo"]
 if pd.notna(peso_minimo) and pd.notna(peso_maximo):
     with st.expander("Mais filtros"):
         faixa_peso = st.slider(
@@ -596,63 +530,41 @@ if pd.notna(peso_minimo) and pd.notna(peso_maximo):
             max_value=float(peso_maximo),
             value=(float(peso_minimo), float(peso_maximo))
         )
+    peso_filtro_min, peso_filtro_max = faixa_peso
 else:
-    faixa_peso = None
+    peso_filtro_min, peso_filtro_max = None, None
 
-
-# =========================================================
-# APLICAÇÃO DOS FILTROS
-# =========================================================
-
-produtos_filtrados = produtos.copy()
-
-if produto_selecionado_filtro != "Todos":
-    produtos_filtrados = produtos_filtrados[
-        produtos_filtrados["product_id"].astype(str)
-        == produto_selecionado_filtro
-    ]
-
-if categoria_filtro != "Todas":
-    produtos_filtrados = produtos_filtrados[
-        produtos_filtrados["product_category_name"]
-        == categoria_filtro
-    ]
-
-if faixa_peso is not None:
-    produtos_filtrados = produtos_filtrados[
-        produtos_filtrados["product_weight_g"].between(
-            faixa_peso[0],
-            faixa_peso[1]
-        )
-    ]
-
-total_filtrado = len(produtos_filtrados)
-
-
-# =========================================================
-# PAGINAÇÃO
-# =========================================================
+try:
+    total_filtrado = contar_produtos_filtro(
+        termo_aplicado_produto, categoria_filtro,
+        peso_filtro_min, peso_filtro_max
+    )
+except Exception as erro:
+    st.error("Não foi possível aplicar os filtros no PostgreSQL.")
+    st.exception(erro)
+    st.stop()
 
 if "pagina_produtos" not in st.session_state:
     st.session_state.pagina_produtos = 1
 
 total_paginas = max(
-    1,
-    (total_filtrado + quantidade_por_pagina - 1)
-    // quantidade_por_pagina
+    1, (total_filtrado + quantidade_por_pagina - 1) // quantidade_por_pagina
 )
-
 if st.session_state.pagina_produtos > total_paginas:
     st.session_state.pagina_produtos = total_paginas
 
-inicio = (
-    st.session_state.pagina_produtos - 1
-) * quantidade_por_pagina
+inicio = (st.session_state.pagina_produtos - 1) * quantidade_por_pagina
 
-fim = inicio + quantidade_por_pagina
-
-produtos_pagina = produtos_filtrados.iloc[inicio:fim].copy()
-
+try:
+    produtos_pagina = buscar_produtos_pagina(
+        termo_aplicado_produto, categoria_filtro,
+        peso_filtro_min, peso_filtro_max,
+        quantidade_por_pagina, inicio
+    )
+except Exception as erro:
+    st.error("Não foi possível carregar esta página de produtos.")
+    st.exception(erro)
+    st.stop()
 
 # =========================================================
 # TABELA DE PRODUTOS
@@ -884,13 +796,14 @@ else:
             st.markdown("**Editar informações do produto**")
 
             categorias_edicao = sorted(
-                produtos["product_category_name"]
-                .dropna()
-                .unique()
-                .tolist()
+                set(categorias_disponiveis + ["Sem categoria"])
             )
 
-            categoria_atual = produto["product_category_name"]
+            categoria_atual = (
+                produto["product_category_name"]
+                if pd.notna(produto["product_category_name"])
+                else "Sem categoria"
+            )
 
             with st.form("form_editar_produto"):
 
@@ -1045,7 +958,7 @@ with st.expander("Critérios e observações"):
 
     st.markdown(
         """
-        - Os produtos são carregados do arquivo original da Olist.
+        - Os produtos são consultados diretamente no PostgreSQL, com filtros e paginação no servidor.
         - As categorias são apresentadas com uma formatação mais legível.
         - O peso e as dimensões são apresentados conforme os campos
           disponíveis na base de dados.
