@@ -5,6 +5,8 @@ def aplicar_estilo_metricas():
     <style>
     div[data-testid="stMetric"]{min-width:0!important;overflow:visible!important}
     div[data-testid="stMetricLabel"]{font-size:.78rem!important}
+    div[data-testid="stMetricLabel"],div[data-testid="stMetricLabel"] *{
+      color:#26344F!important;font-weight:600!important}
     div[data-testid="stMetricValue"],div[data-testid="stMetricValue"]>div{
       font-size:clamp(1.05rem,1.25vw,1.28rem)!important;line-height:1.25!important;
       white-space:normal!important;overflow-wrap:anywhere!important;word-break:break-word!important;
