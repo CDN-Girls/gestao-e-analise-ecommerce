@@ -1,13 +1,15 @@
 from pathlib import Path
 import pandas as pd
+import streamlit as st
 
-from database import consultar_df
+from database import obter_conexao
 
 
 # Caminho da pasta principal do projeto
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
+@st.cache_data(ttl=600, show_spinner="Carregando dados do PostgreSQL...")
 def carregar_dados():
     """
     Carrega os dados diretamente do PostgreSQL (schema olist).
@@ -102,8 +104,11 @@ def carregar_dados():
 
     dados = {}
 
-    for nome, comando in consultas.items():
-        dados[nome] = consultar_df(comando)
+    # Reutiliza uma única conexão para consultar as oito tabelas.
+    # Isso evita abrir e fechar uma conexão com o Neon para cada consulta.
+    with obter_conexao() as conexao:
+        for nome, comando in consultas.items():
+            dados[nome] = pd.read_sql_query(comando, conexao)
 
     # Garante tipos datetime para as colunas utilizadas nos filtros e cálculos.
     colunas_data_pedidos = [
