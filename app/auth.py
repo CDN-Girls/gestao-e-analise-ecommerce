@@ -49,7 +49,7 @@ def usuario_admin():
 def _sair():
     # Remove a autenticação e os estados dos widgets.
     st.session_state.clear()
-    st.switch_page("Home.py")
+    st.rerun()
 
 
 def _logo_html():
@@ -93,9 +93,8 @@ def exigir_login(pagina_inicial=False):
             st.button("Sair da conta", type="primary", on_click=_sair, key="olist_logout", use_container_width=True)
         return
 
-    if not pagina_inicial:
-        st.switch_page("Home.py")
-        st.stop()
+    # Sem sessão válida, exibe o login na página atual. Isso evita depender
+    # de st.switch_page para retornar ao script principal no Streamlit Cloud.
 
     # Tema utilizado por Bia nas demais páginas: azul-marinho, azul e fundo claro.
     # Aplica o CSS apenas na página de login, sem afetar as telas internas.
